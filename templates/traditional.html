@@ -30,6 +30,7 @@
                 <span class="ts-divider">|</span>
                 <a href="#" class="ts-link">Settings</a>
                 <a href="#" class="ts-link">Help</a>
+                <button type="button" class="submit-button" onclick="finishTrading()" style="width:auto;margin:0 0 0 8px;padding:6px 14px;">Finish trading</button>
             </nav>
         </div>
     </header>
@@ -243,7 +244,6 @@
                         </div>
                     </div>
                     <button type="button" class="submit-button" onclick="submitOrder()">Submit order</button>
-                    <button type="button" class="submit-button" onclick="resetPortfolio()" style="margin-top:8px;background:#475569;"> Reset portfolio(Demo)</button>
                     <p class="disclaimer">Simulated execution. Market data and indices are illustrative. For research participation only.</p>
                 </div>
             </aside>
@@ -270,6 +270,21 @@
     </main>
 
     <script>
+        // Qualtrics: keep the participant ID (?pid=...) on every request to the server
+        const PID_PARAM = {{ pid_param|tojson }};
+        function withPid(url) {
+            if (!PID_PARAM) return url;
+            return url + (url.indexOf('?') === -1 ? '?' : '&') + PID_PARAM;
+        }
+        function finishTrading() {
+            if (!confirm('Finish trading? You will not be able to make more trades.')) return;
+            // POST (not a link) so other sites can't end a session with a plain link
+            const f = document.createElement('form');
+            f.method = 'POST';
+            f.action = withPid('/finish');
+            document.body.appendChild(f);
+            f.submit();
+        }
         const THEME_KEY = 'tradestation-theme';
         let selectedStock = null;
         let currentAction = 'buy';
@@ -376,26 +391,12 @@
             };
         }
 
-        async function resetPortfolio() {
-            const ok = confirm('Reset portfolio, cash, and trade history for this session?');
-            if (!ok) return;
-            try {
-                const response = await fetch('/reset-portfolio', { method: 'POST' });
-                const data = await response.json();
-                alert(data.message || 'Reset complete.');
-                if (data.success) window.location.reload();
-                } catch (error) {
-                        console.error(error);
-                        alert('Reset failed: ' + error.message);
-                                 }
-        }
-
         async function loadChart() {
             const sel = document.getElementById('chartSymbol');
             if (!sel || !sel.value) return;
             const symbol = sel.value;
             try {
-                const res = await fetch('/api/chart-data?symbol=' + encodeURIComponent(symbol));
+                const res = await fetch(withPid('/api/chart-data?symbol=' + encodeURIComponent(symbol)));
                 if (!res.ok) return;
                 const d = await res.json();
                 renderOhlcv(d.header, d.company_name);
@@ -507,7 +508,7 @@
                 return;
             }
             try {
-                const response = await fetch('/trade', {
+                const response = await fetch(withPid('/trade'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ symbol: selectedStock, shares: quantity, action: currentAction })
@@ -518,6 +519,7 @@
                     window.location.reload();
                 } else {
                     alert(data.message);
+                    if (data.closed) window.location.href = withPid('/finish');
                 }
             } catch (error) {
                 console.error(error);

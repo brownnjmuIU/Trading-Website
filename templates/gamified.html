@@ -26,6 +26,10 @@
                     <i class="fa-solid fa-moon" id="themeIconMoon" aria-hidden="true"></i>
                     <i class="fa-solid fa-sun hidden" id="themeIconSun" aria-hidden="true"></i>
                 </button>
+                <button type="button" class="pill" onclick="finishTrading()" style="cursor:pointer;font:inherit;">
+                    <i class="fa-solid fa-flag-checkered" aria-hidden="true"></i>
+                    <span><strong>Finish trading</strong></span>
+                </button>
                 <div class="pill">
                     <i class="fa-solid fa-fire" aria-hidden="true"></i>
                     <span>Activity <strong>{{ user_stats.streak }}</strong></span>
@@ -348,6 +352,21 @@
     </div>
 
     <script>
+        // Qualtrics: keep the participant ID (?pid=...) on every request to the server
+        const PID_PARAM = {{ pid_param|tojson }};
+        function withPid(url) {
+            if (!PID_PARAM) return url;
+            return url + (url.indexOf('?') === -1 ? '?' : '&') + PID_PARAM;
+        }
+        function finishTrading() {
+            if (!confirm('Finish trading? You will not be able to make more trades.')) return;
+            // POST (not a link) so other sites can't end a session with a plain link
+            const f = document.createElement('form');
+            f.method = 'POST';
+            f.action = withPid('/finish');
+            document.body.appendChild(f);
+            f.submit();
+        }
         const THEME_KEY = 'tradeflex-theme';
         let selectedStock = null;
         let currentAction = 'buy';
@@ -458,7 +477,7 @@
             const symbol = sel.value;
             if (!symbol) return;
             try {
-                const res = await fetch('/api/chart-data?symbol=' + encodeURIComponent(symbol));
+                const res = await fetch(withPid('/api/chart-data?symbol=' + encodeURIComponent(symbol)));
                 if (!res.ok) return;
                 const d = await res.json();
                 renderOhlcv(d.header, d.company_name);
@@ -576,7 +595,7 @@
                 return;
             }
             try {
-                const response = await fetch('/trade', {
+                const response = await fetch(withPid('/trade'), {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ symbol: selectedStock, shares: shares, action: currentAction })
@@ -592,6 +611,7 @@
                     }
                 } else {
                     alert(data.message);
+                    if (data.closed) window.location.href = withPid('/finish');
                 }
             } catch (error) {
                 console.error(error);

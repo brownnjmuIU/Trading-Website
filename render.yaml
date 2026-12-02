@@ -1,42 +1,31 @@
-# Render Blueprint: deploy as two separate Web Services from this repo.
-# 1. Create a Render PostgreSQL instance (or use an external Postgres URL).
-# 2. For each service, set DATABASE_URL (and optionally DATABASE_URL_GAMIFIED / DATABASE_URL_TRADITIONAL)
-#    to the same connection string if you use one database with platform_type, or use two DBs.
-# 3. Set SECRET_KEY to a long random string for each service.
+# Render Blueprint: ONE web service serves both conditions, picked by ?mode= in the URL
+# (same pattern as the voice vs text chatbot):
+#   https://<service>.onrender.com/?mode=gamified&pid=<ResponseID>
+#   https://<service>.onrender.com/?mode=traditional&pid=<ResponseID>
+# See app.py and QUALTRICS_SETUP.md.
 
 services:
   - type: web
-    name: tradeflex-gamified
+    name: trading-study
     runtime: python
+    plan: starter               # always on ($7/mo); free sleeps and makes participants wait
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 gamified_app_db:app
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 app:application
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.0"
       - key: SECRET_KEY
         generateValue: true
-      - key: DATABASE_URL
+      - key: DATABASE_URL         # Supabase transaction pooler string (port 6543)
         sync: false
-      - key: DATABASE_URL_GAMIFIED
+      - key: REPORT_SECRET        # password for /api/research/report
         sync: false
-      - key: RENDER
-        value: "true"
-
-  - type: web
-    name: tradestation-traditional
-    runtime: python
-    buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 traditional_app_db:app
-    healthCheckPath: /health
-    envVars:
-      - key: PYTHON_VERSION
-        value: "3.12.0"
-      - key: SECRET_KEY
-        generateValue: true
-      - key: DATABASE_URL
-        sync: false
-      - key: DATABASE_URL_TRADITIONAL
-        sync: false
+      - key: PRICE_SEED           # same market for every participant in both conditions
+        value: "qualtrics-study-1"
+      - key: PRICE_STEP_SECONDS   # seconds between price ticks
+        value: "30"
+      - key: SESSION_MINUTES      # trading time limit; 0 = no limit
+        value: "0"
       - key: RENDER
         value: "true"

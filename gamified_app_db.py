@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, jsonify, session, Response
+from flask import Flask, render_template, request, jsonify, session, Response, redirect
 from datetime import datetime, date, timedelta
 import psycopg
 from psycopg.rows import dict_row
@@ -7,8 +7,10 @@ import json
 import csv
 import io
 import hashlib
+import hmac
 from dotenv import load_dotenv
 import random
+import qualtrics_support as qs
 
 load_dotenv()
 
@@ -166,10 +168,7 @@ def build_financial_chart_payload(symbol, base_price, current_price, full_bars=2
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'change-this-in-production-please')
-if os.environ.get('RENDER') or os.environ.get('FLASK_ENV') == 'production':
-    app.config['SESSION_COOKIE_SECURE'] = True
-    app.config['SESSION_COOKIE_HTTPONLY'] = True
-    app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+qs.configure_app(app)  # Qualtrics: iframe-safe cookies + pid in templates
 
 db_initialized = False
 
@@ -189,7 +188,8 @@ def health():
 def get_db_connection():
     conn = psycopg.connect(
         os.environ.get('DATABASE_URL_GAMIFIED', os.environ.get('DATABASE_URL')),
-        row_factory=dict_row
+        row_factory=dict_row,
+        prepare_threshold=None,  # Supabase: the transaction pooler (port 6543) can't use prepared statements
     )
     return conn
 
@@ -280,6 +280,7 @@ def init_db():
     cur.execute('CREATE INDEX IF NOT EXISTS idx_clickstream_user ON clickstream(user_id)')
     cur.execute('CREATE INDEX IF NOT EXISTS idx_trades_session ON trades(session_id)')
     cur.execute('CREATE INDEX IF NOT EXISTS idx_portfolio_session ON portfolio(session_id)')
+    qs.migrate_db(cur)  # Qualtrics: participant_id, finished_at
     
     conn.commit()
     cur.close()
@@ -336,13 +337,14 @@ def get_fictitious_leaderboards():
 
 # Initialize session and user
 def init_user():
+    conn = get_db_connection()
+    cur = conn.cursor()
+    pid = qs.attach_participant(cur, 'gamified')  # Qualtrics: link to ResponseID
+    
     # Always ensure we have a session_id
     if 'session_id' not in session:
         session['session_id'] = os.urandom(16).hex()
         print(f"Created new session_id: {session['session_id']}")
-    
-    conn = get_db_connection()
-    cur = conn.cursor()
     
     # Check if user already exists for this session_id
     cur.execute('SELECT user_id FROM users WHERE session_id = %s', (session['session_id'],))
@@ -356,10 +358,10 @@ def init_user():
         # Create new user in database
         print(f"Creating new user for session: {session['session_id']}")
         cur.execute('''
-            INSERT INTO users (session_id, platform_type, initial_cash, current_cash)
-            VALUES (%s, %s, %s, %s)
+            INSERT INTO users (session_id, platform_type, initial_cash, current_cash, participant_id)
+            VALUES (%s, %s, %s, %s, %s)
             RETURNING user_id
-        ''', (session['session_id'], 'gamified', 100000.00, 100000.00))
+        ''', (session['session_id'], 'gamified', 100000.00, 100000.00, pid or None))
         
         user = cur.fetchone()
         session['user_id'] = user['user_id']
@@ -421,6 +423,7 @@ def log_event(event_type, event_data=None):
         pass
 
 # Update stock prices with algorithmic volatility
+# Qualtrics: no longer called. Prices now come from qs.price_at() (fixed per-participant path).
 def update_stock_prices():
     conn = get_db_connection()
     cur = conn.cursor()
@@ -490,10 +493,12 @@ def get_market_data():
     cur.close()
     conn.close()
     
+    # Qualtrics: fixed per-participant price path instead of the shared, re-rolled current_price
+    elapsed = qs.current_session_elapsed(get_db_connection)
     market_data = []
     for stock in stocks:
-        current = float(stock['current_price'])
         base = float(stock['base_price'])
+        current = qs.price_at(stock['symbol'], base, stock['volatility'], elapsed)
         change = current - base
         percent = (change / base * 100) if base > 0 else 0
         
@@ -541,9 +546,7 @@ def get_user_achievements():
 @app.route('/')
 def index():
     try:
-        init_db()  # Ensure tables exist first
-        init_stock_data()
-        update_stock_prices()
+        # Security fix 3: table setup runs once at startup (initialize_once), not on every page load
         init_user()  # Initialize user - this now guarantees user_id is set
         
         print(f"After init_user - session_id: {session.get('session_id')}, user_id: {session.get('user_id')}")
@@ -557,6 +560,13 @@ def index():
         # Get user's current cash
         conn = get_db_connection()
         cur = conn.cursor()
+        
+        # Qualtrics: finished or out of time -> show the completion page
+        if qs.is_closed(cur, session_id):
+            cur.close()
+            conn.close()
+            return redirect('/finish' + ('?' + qs.pid_param() if qs.pid_param() else ''))
+        
         cur.execute('SELECT current_cash, user_id FROM users WHERE user_id = %s', (user_id,))
         user = cur.fetchone()
         
@@ -687,9 +697,8 @@ def index():
 @app.route('/trade', methods=['POST'])
 def trade():
     try:
-        # Ensure user is initialized
-        if 'session_id' not in session or 'user_id' not in session:
-            init_user()
+        # Ensure user is initialized (always, so a ?pid= in the URL re-attaches the participant)
+        init_user()
         
         data = request.json
         if not data:
@@ -711,6 +720,13 @@ def trade():
         if not symbol:
             return jsonify({'success': False, 'message': 'Please select a symbol from the Market Data list'})
         
+        # Qualtrics: no trading after Finish or after the time limit
+        _c = get_db_connection(); _cur = _c.cursor()
+        _closed = qs.is_closed(_cur, session['session_id'])
+        _cur.close(); _c.close()
+        if _closed:
+            return jsonify({'success': False, 'closed': True, 'message': 'Your trading session has ended. Please return to the survey.'})
+        
         market_data = get_market_data()
         stock = next((s for s in market_data if s['symbol'] == symbol), None)
         if not stock:
@@ -725,7 +741,8 @@ def trade():
         cur = conn.cursor()
         
         # Get current cash
-        cur.execute('SELECT current_cash FROM users WHERE session_id = %s', (session_id,))
+        # Security fix 1: lock this participant's row so simultaneous trades can't overwrite each other
+        cur.execute('SELECT current_cash FROM users WHERE session_id = %s FOR UPDATE', (session_id,))
         user = cur.fetchone()
         if not user:
             cur.close()
@@ -888,7 +905,7 @@ def api_chart_data():
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
-        'SELECT symbol, company_name, base_price, current_price FROM stock_prices WHERE symbol = %s',
+        'SELECT symbol, company_name, base_price, volatility FROM stock_prices WHERE symbol = %s',
         (sym,),
     )
     row = cur.fetchone()
@@ -896,9 +913,9 @@ def api_chart_data():
     conn.close()
     if not row:
         return jsonify({'error': 'unknown symbol'}), 404
-    payload = build_financial_chart_payload(
-        row['symbol'], float(row['base_price']), float(row['current_price'])
-    )
+    current = qs.price_at(row['symbol'], float(row['base_price']), row['volatility'],
+                          qs.current_session_elapsed(get_db_connection))
+    payload = build_financial_chart_payload(row['symbol'], float(row['base_price']), current)
     return jsonify({
         'symbol': row['symbol'],
         'company_name': row['company_name'],
@@ -906,18 +923,45 @@ def api_chart_data():
     })
 
 
+@app.route('/finish', methods=['GET', 'POST'])
+def finish():
+    """Qualtrics: end the trading session and tell the survey the task is done."""
+    init_user()
+    conn = get_db_connection()
+    cur = conn.cursor()
+    if request.method == 'GET':
+        # Security fix 6: a plain link/GET can't end someone's session; it only shows the page once closed
+        closed = qs.is_closed(cur, session['session_id'])
+        cur.close()
+        conn.close()
+        if not closed:
+            return redirect('/' + ('?' + qs.pid_param() if qs.pid_param() else ''))
+        return qs.FINISHED_PAGE
+    qs.finish_participant(cur, session['session_id'])
+    conn.commit()
+    cur.close()
+    conn.close()
+    log_event('finished', {'pid': qs.get_pid()})
+    return qs.FINISHED_PAGE
+
+
 @app.route('/api/research/report')
 def api_research_report():
     secret = request.args.get('secret') or request.headers.get('X-Report-Secret')
     expected = os.environ.get('REPORT_SECRET')
-    if not expected or secret != expected:
+    if not expected or not hmac.compare_digest(secret or '', expected):  # Security fix 5
         return jsonify({'error': 'Unauthorized'}), 401
     fmt = (request.args.get('format') or 'csv').lower()
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
         '''
-        SELECT user_id, session_id, platform_type, initial_cash, current_cash
+        SELECT user_id, session_id, platform_type, initial_cash, current_cash,
+               participant_id, created_at, finished_at,
+               EXTRACT(EPOCH FROM (
+                   COALESCE(finished_at,
+                            (SELECT MAX(c.timestamp) FROM clickstream c WHERE c.session_id = users.session_id),
+                            created_at) - created_at)) AS active_seconds
         FROM users
         WHERE platform_type = %s
         ORDER BY user_id
@@ -939,17 +983,22 @@ def api_research_report():
         cash = float(u['current_cash'])
         cur.execute(
             '''
-            SELECT p.shares, sp.current_price
+            SELECT p.symbol, p.shares, sp.base_price, sp.volatility
             FROM portfolio p JOIN stock_prices sp ON p.symbol = sp.symbol
             WHERE p.session_id = %s
             ''',
             (sid,),
         )
-        pos_val = sum(float(r['shares']) * float(r['current_price']) for r in cur.fetchall())
+        # Qualtrics: value holdings at this participant's price path at the moment they finished
+        # (or their last recorded activity if they never clicked Finish).
+        end_s = float(u['active_seconds'] or 0)
+        pos_val = sum(float(r['shares']) * qs.price_at(r['symbol'], float(r['base_price']), r['volatility'], end_s)
+                      for r in cur.fetchall())
         equity = cash + pos_val
         ini = float(u['initial_cash'])
         pct = ((equity - ini) / ini * 100.0) if ini else 0.0
         rows_out.append({
+            'participant_id': u['participant_id'] or '',
             'user_id': u['user_id'],
             'session_id': sid,
             'platform_type': u['platform_type'],
@@ -958,6 +1007,9 @@ def api_research_report():
             'ending_equity': round(equity, 2),
             'pct_change': round(pct, 4),
             'trade_count': len(trades),
+            'started_at': str(u['created_at']),
+            'finished_at': str(u['finished_at'] or ''),
+            'active_minutes': round(end_s / 60.0, 2),
             'trades_json': json.dumps(trades, default=str),
         })
     cur.close()
@@ -965,7 +1017,7 @@ def api_research_report():
     if fmt == 'json':
         return jsonify(rows_out)
     if not rows_out:
-        return Response('user_id,session_id,platform_type,beginning_cash,ending_cash,ending_equity,pct_change,trade_count,trades_json\n', mimetype='text/csv')
+        return Response('participant_id,user_id,session_id,platform_type,beginning_cash,ending_cash,ending_equity,pct_change,trade_count,started_at,finished_at,active_minutes,trades_json\n', mimetype='text/csv')
     buf = io.StringIO()
     fieldnames = list(rows_out[0].keys())
     w = csv.DictWriter(buf, fieldnames=fieldnames)
