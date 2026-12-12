@@ -27,5 +27,7 @@ services:
         value: "30"
       - key: SESSION_MINUTES      # trading time limit; 0 = no limit
         value: "0"
+      - key: GAMIFIED_ONE_TAP     # 1 = gamified skips the order preview (ask Nick first); 0 = identical flow
+        value: "0"
       - key: RENDER
         value: "true"

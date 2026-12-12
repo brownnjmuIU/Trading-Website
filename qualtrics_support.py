@@ -169,6 +169,36 @@ def price_at(symbol, base, vol, seconds):
     return _walk(symbol, float(base), vol, steps)
 
 
+# ---- v2: the whole price path, so the chart shows exactly what the participant saw ----------
+def tick_index(seconds):
+    """Which price tick a participant is on after `seconds` (0 = the opening price)."""
+    return min(MAX_STEPS, int(max(0.0, seconds) // PRICE_STEP_SECONDS))
+
+
+def seconds_to_next_tick(seconds):
+    if tick_index(seconds) >= MAX_STEPS:
+        return None
+    return PRICE_STEP_SECONDS - (max(0.0, seconds) % PRICE_STEP_SECONDS)
+
+
+@lru_cache(maxsize=1024)
+def _full_path(symbol, base, vol):
+    """Every tick of the seeded walk. Same random draws as _walk(), so path[k] == price_at at tick k."""
+    rng = random.Random(f'{PRICE_SEED}:{symbol}')
+    v = STEP_VOLATILITY.get(vol, STEP_VOLATILITY['medium'])
+    p = float(base)
+    out = [round(max(p, 0.01), 2)]
+    for _ in range(MAX_STEPS):
+        p *= 1 + rng.uniform(-v, v)
+        out.append(round(max(p, 0.01), 2))
+    return tuple(out)
+
+
+def price_path(symbol, base, vol, seconds):
+    """Prices from tick 0 through the participant's current tick (inclusive)."""
+    return _full_path(symbol, float(base), vol)[:tick_index(seconds) + 1]
+
+
 def current_session_elapsed(get_db_connection):
     """Elapsed seconds for the participant in the current Flask session (0 if unknown)."""
     sid = session.get('session_id')

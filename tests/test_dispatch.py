@@ -18,14 +18,14 @@ def test_bare_url_is_rejected():
 def test_each_mode_serves_its_own_platform():
     g = fresh().get('/?mode=gamified&pid=R_testGam00001')
     t = fresh().get('/?mode=traditional&pid=R_testTra00001')
-    assert g.status_code == 200 and 'gamified_style.css' in g.text
-    assert t.status_code == 200 and 'traditional_style.css' in t.text
+    assert g.status_code == 200 and 'gamified_layer.css' in g.text and 'mode-gamified' in g.text
+    assert t.status_code == 200 and 'gamified_layer.css' not in t.text and 'mode-traditional' in t.text
     # templates keep mode+pid on every request they make
     assert '"mode=gamified\\u0026pid=R_testGam00001"' in g.text
     assert '"mode=traditional\\u0026pid=R_testTra00001"' in t.text
 
 def test_static_served_without_mode():
-    assert fresh().get('/static/traditional_style.css').status_code == 200
+    assert fresh().get('/static/platform.css').status_code == 200
 
 def test_trade_without_cookies_lands_on_right_platform():
     """Safari-style: no cookies at all, mode+pid only from the URL."""
@@ -44,7 +44,7 @@ def test_cookie_fallback_when_url_has_no_mode():
     c = fresh()
     c.get('/?mode=gamified&pid=R_cookieFall01')
     r = c.get('/')                      # no mode in URL: falls back to the mode cookie
-    assert r.status_code == 200 and 'gamified_style.css' in r.text
+    assert r.status_code == 200 and 'gamified_layer.css' in r.text
 
 def test_switching_modes_in_one_browser_keeps_them_apart():
     c = fresh()

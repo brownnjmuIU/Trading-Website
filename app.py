@@ -2,10 +2,10 @@
 One Render service, two study conditions, chosen by a URL parameter (same pattern as the
 voice vs text chatbot):
 
-    /?mode=gamified&pid=<ResponseID>      -> gamified_app_db.py   (TradeFlex)
-    /?mode=traditional&pid=<ResponseID>   -> traditional_app_db.py (TradeStation)
+    /?mode=gamified&pid=<ResponseID>      -> gamified_app_db.py   (v2: platform_core + gamification)
+    /?mode=traditional&pid=<ResponseID>   -> traditional_app_db.py (v2: platform_core)
 
-Both condition apps are used unchanged; this file only routes each request to one of them.
+In v2 both condition apps come from platform_core.create_app(); this file only routes each request to one of them.
 
 How the mode survives after the first page:
   1. Every link, redirect and fetch the apps make carries ?mode=...&pid=... (pid_param() in

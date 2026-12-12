@@ -9,7 +9,9 @@ Two simulated trading platforms for a between-subjects study, embedded in a Qual
 
 `app.py` routes each request to the right app. A link with no `mode` shows an "invalid link" page.
 
-This is a copy of the `Trading-Website` repo (April 2026 version) with the minimum changes needed for Qualtrics. The trading screens themselves are unchanged.
+> **v2 (Week 13, Dec 2026):** the trading screens were rebuilt from one shared codebase (`platform_core.py`, `templates/platform.html`). See `V2_CHANGES.md`. Everything in this guide (URLs, `?mode=`, `?pid=`, the iframe, the Finish button JavaScript, the research report) works the same in v2. The table below describes the v1 Qualtrics changes, which v2 keeps.
+
+This started as a copy of the `Trading-Website` repo (April 2026 version) with the minimum changes needed for Qualtrics.
 
 ## What changed from Trading-Website
 
@@ -80,7 +82,7 @@ Add one **Text / Graphic** question. Click **Rich Content Editor → HTML View**
 ```html
 <p>Use the trading platform below. When you are done, click <strong>Finish trading</strong>, then click Next.</p>
 <iframe src="https://<service>.onrender.com/?mode=${e://Field/condition}&pid=${e://Field/ResponseID}"
-        style="width:100%; height:820px; border:1px solid #ddd; border-radius:8px;"></iframe>
+        style="width:100%; height:900px; border:1px solid #ddd; border-radius:8px;"></iframe>
 <p style="font-size:13px;color:#666">If the platform does not load,
 <a href="https://<service>.onrender.com/?mode=${e://Field/condition}&pid=${e://Field/ResponseID}" target="_blank">open it in a new tab</a>,
 then return here when finished.</p>

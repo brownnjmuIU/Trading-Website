@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Paper Trading Desk</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
+    <link rel="stylesheet" href="{{ url_for('static', filename='platform.css') }}?v={{ app_version }}">
+    {% if gamified %}<link rel="stylesheet" href="{{ url_for('static', filename='gamified_layer.css') }}?v={{ app_version }}">{% endif %}
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js" crossorigin="anonymous"></script>
+</head>
+<body class="mode-{{ mode }}">
+<header class="topbar">
+    <div class="brand">
+        <span class="logo"><i class="fa-solid fa-chart-line" aria-hidden="true"></i></span>
+        <div>
+            <div class="brand-name">Paper Trading Desk</div>
+            <div class="brand-sub">Simulated market &middot; practice account</div>
+        </div>
+    </div>
+    <div class="topbar-right">
+        {% if gamified %}
+        <div class="game-chips">
+            <div class="chip chip-points" title="Your points"><i class="fa-solid fa-star" aria-hidden="true"></i> <span id="gPoints">0</span> pts</div>
+            <div class="chip chip-level" title="Your level">
+                <span id="gLevel">Rookie</span>
+                <span class="xp" aria-hidden="true"><span class="xp-fill" id="gXpFill"></span></span>
+            </div>
+            <button type="button" class="chip chip-rank" data-goto="leaderboard"><i class="fa-solid fa-trophy" aria-hidden="true"></i> #<span id="gRank">-</span></button>
+            <button type="button" class="chip chip-badges" data-goto="badges"><i class="fa-solid fa-medal" aria-hidden="true"></i> <span id="gBadgeCount">1</span>/<span id="gBadgeTotal">8</span></button>
+        </div>
+        {% endif %}
+        <div class="market-clock"><span class="live-dot" aria-hidden="true"></span> <span class="mc-label">Market open &middot; updated</span> <span id="lastUpdate">--</span></div>
+        <div id="timer" class="timer hidden"><i class="fa-regular fa-clock" aria-hidden="true"></i> <span id="timeLeft"></span> left</div>
+        <button type="button" class="btn btn-outline" id="finishBtn">Finish trading</button>
+    </div>
+</header>
+
+<section class="account-bar" aria-label="Account summary">
+    <div class="stat"><div class="stat-label">Total account value</div><div class="stat-value" id="aTotal">--</div></div>
+    <div class="stat"><div class="stat-label">Total gain / loss</div><div class="stat-value" id="aChange">--</div></div>
+    <div class="stat"><div class="stat-label">Cash available to trade</div><div class="stat-value" id="aCash">--</div></div>
+    <div class="stat"><div class="stat-label">Invested</div><div class="stat-value" id="aInvested">--</div></div>
+    <div class="stat"><div class="stat-label">Orders placed</div><div class="stat-value" id="aOrders">0</div></div>
+</section>
+
+<main class="layout">
+    <aside class="panel watchlist" aria-label="Market">
+        <div class="panel-head">
+            <h2>Market</h2>
+            <span class="muted small" id="symbolCount"></span>
+        </div>
+        <input type="search" id="search" class="input" placeholder="Search symbol or company" autocomplete="off">
+        <div class="watch-head"><span>Symbol</span><span class="r">Last</span><span class="r">Change</span><span></span></div>
+        <div class="watch-body" id="watchBody" role="listbox" aria-label="Symbols"></div>
+    </aside>
+
+    <section class="center">
+        <div class="panel quote" id="quotePanel">
+            <div class="quote-head">
+                <div>
+                    <div class="quote-symbol"><span id="qSymbol">--</span> <span class="vol-tag" id="qVol"></span></div>
+                    <div class="quote-name muted" id="qName">Select a symbol from the market list</div>
+                </div>
+                <div class="quote-price">
+                    <div class="big" id="qLast">--</div>
+                    <div id="qChange" class="small">--</div>
+                </div>
+            </div>
+            <div class="quote-stats">
+                <div><span>Bid</span><b id="qBid">--</b></div>
+                <div><span>Ask</span><b id="qAsk">--</b></div>
+                <div><span>Open</span><b id="qOpen">--</b></div>
+                <div><span>Prev close</span><b id="qPrev">--</b></div>
+                <div><span>Day high</span><b id="qHigh">--</b></div>
+                <div><span>Day low</span><b id="qLow">--</b></div>
+                <div><span>Volume</span><b id="qVolume">--</b></div>
+                <div><span>Avg volume</span><b id="qAvgVol">--</b></div>
+            </div>
+            <div class="chart-head">
+                <div class="seg" role="group" aria-label="Chart range">
+                    <button type="button" class="seg-btn active" data-range="1D">Today</button>
+                    <button type="button" class="seg-btn" data-range="3M">3 months</button>
+                </div>
+                <span class="muted small" id="chartNote">Prices update every {{ step_seconds }} seconds</span>
+            </div>
+            <div id="chart" class="chart" role="img" aria-label="Price chart"></div>
+        </div>
+
+        <div class="panel tabs-panel">
+            <div class="tabs" role="tablist">
+                <button type="button" class="tab active" data-tab="positions" role="tab">Positions</button>
+                <button type="button" class="tab" data-tab="orders" role="tab">Order history</button>
+                <button type="button" class="tab" data-tab="balances" role="tab">Balances</button>
+                {% if gamified %}
+                <button type="button" class="tab tab-game" data-tab="leaderboard" role="tab"><i class="fa-solid fa-trophy" aria-hidden="true"></i> Leaderboard</button>
+                <button type="button" class="tab tab-game" data-tab="badges" role="tab"><i class="fa-solid fa-medal" aria-hidden="true"></i> Badges</button>
+                {% endif %}
+            </div>
+            <div class="tab-pane active" id="tab-positions"></div>
+            <div class="tab-pane" id="tab-orders"></div>
+            <div class="tab-pane" id="tab-balances"></div>
+            {% if gamified %}
+            <div class="tab-pane" id="tab-leaderboard"></div>
+            <div class="tab-pane" id="tab-badges"></div>
+            {% endif %}
+        </div>
+    </section>
+
+    <aside class="right">
+        <div class="panel ticket" aria-label="Order ticket">
+            <div class="panel-head"><h2>Trade</h2></div>
+            <div class="side-toggle" role="group" aria-label="Buy or sell">
+                <button type="button" class="side-btn buy active" data-side="buy">Buy</button>
+                <button type="button" class="side-btn sell" data-side="sell">Sell</button>
+            </div>
+            <label class="field-label">Symbol</label>
+            <div class="ticket-symbol" id="tSymbol">Select a symbol</div>
+            <label class="field-label" for="tQty">Quantity (shares)</label>
+            <div class="qty-row">
+                <input type="number" id="tQty" class="input" min="1" step="1" placeholder="0" inputmode="numeric">
+            </div>
+            <div class="held small muted" id="tHeld"></div>
+            <div class="ticket-lines">
+                <div><span>Order type</span><b>Market</b></div>
+                <div><span>Market price</span><b id="tPrice">--</b></div>
+                <div><span>Estimated total</span><b id="tTotal">--</b></div>
+                <div><span>Cash after order</span><b id="tCashAfter">--</b></div>
+                <div><span>Share of portfolio</span><b id="tPct">--</b></div>
+            </div>
+            <div class="ticket-error hidden" id="tError" role="alert"></div>
+            <button type="button" class="btn btn-primary btn-block" id="tSubmit" disabled>{{ 'Buy now' if one_tap else 'Preview order' }}</button>
+            <div class="ticket-msg hidden" id="tMsg" role="status"></div>
+        </div>
+        {% if gamified %}
+        <div class="panel game-card" id="comboCard">
+            <div class="game-card-title"><i class="fa-solid fa-fire" aria-hidden="true"></i> Combo</div>
+            <div id="comboBody" class="small">Trade within 90 seconds of your last trade to build a combo bonus.</div>
+        </div>
+        <div class="panel game-card" id="nextBadgeCard">
+            <div class="game-card-title"><i class="fa-solid fa-medal" aria-hidden="true"></i> Next badge</div>
+            <div id="nextBadgeBody"></div>
+        </div>
+        <div class="panel game-card" id="miniBoardCard">
+            <div class="game-card-title"><i class="fa-solid fa-trophy" aria-hidden="true"></i> Leaderboard</div>
+            <div id="miniBoard"></div>
+            <button type="button" class="link small" data-goto="leaderboard">See full leaderboard</button>
+        </div>
+        {% endif %}
+    </aside>
+</main>
+
+<div class="modal-backdrop hidden" id="previewModal" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="modal">
+        <h3 id="previewTitle">Review your order</h3>
+        <div class="ticket-lines" id="previewLines"></div>
+        <p class="small muted">Market orders fill at the market price when you place them. The price may change before you click Place order.</p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" id="previewCancel">Edit order</button>
+            <button type="button" class="btn btn-primary" id="previewPlace">Place order</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-backdrop hidden" id="finishModal" role="dialog" aria-modal="true" aria-labelledby="finishTitle">
+    <div class="modal">
+        <h3 id="finishTitle">Finish trading?</h3>
+        <p class="muted">You will not be able to place more trades after this.</p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" id="finishCancel">Keep trading</button>
+            <button type="button" class="btn btn-primary" id="finishConfirm">Finish trading</button>
+        </div>
+    </div>
+</div>
+
+{% if gamified %}
+<div class="reward hidden" id="reward" role="status" aria-live="polite"></div>
+<canvas id="confetti" aria-hidden="true"></canvas>
+{% endif %}
+
+<script>
+    window.APP = {
+        mode: {{ mode|tojson }},
+        gamified: {{ gamified|tojson }},
+        oneTap: {{ one_tap|tojson }},
+        qs: {{ pid_param|tojson }}
+    };
+</script>
+<script src="{{ url_for('static', filename='platform.js') }}?v={{ app_version }}"></script>
+</body>
+</html>
