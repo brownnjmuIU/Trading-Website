@@ -193,8 +193,30 @@ tbody tr.clickable:hover { background: #f6f8fb; }
     .quote-stats { grid-template-columns: repeat(2, 1fr); }
     .stat-value { font-size: 16px; }
 }
+/* Qualtrics' default survey column is only ~680-700px wide. At that width keep the trading flow
+   compact: quote + chart on top, then the market list beside the order ticket, then the tabs. */
 @media (max-width: 880px) {
-    .layout { grid-template-columns: 1fr; }
+    .layout {
+        grid-template-columns: minmax(0, 1fr) minmax(230px, 0.9fr);
+        grid-template-areas: "quote quote" "watch right" "tabs tabs";
+    }
+    .center { display: contents; }
+    .quote { grid-area: quote; }
+    .tabs-panel { grid-area: tabs; }
+    .watchlist { grid-area: watch; max-height: 560px; }
+    .right { grid-area: right; }
+    .account-bar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .stat { padding: 8px 10px; }
+    .stat-label { font-size: 10px; }
+    .stat-value { font-size: 14px; }
+    .quote-stats { grid-template-columns: repeat(4, 1fr); gap: 6px 12px; }
+    .quote-stats div { flex-direction: column; gap: 0; }
+    .chart { height: 240px; }
+    .topbar { padding: 8px 12px; }
+}
+@media (max-width: 560px) {
+    .layout { grid-template-columns: 1fr; grid-template-areas: "quote" "watch" "right" "tabs"; }
     .account-bar { grid-template-columns: repeat(2, 1fr); }
+    .quote-stats { grid-template-columns: repeat(2, 1fr); }
     .watchlist { max-height: 340px; }
 }

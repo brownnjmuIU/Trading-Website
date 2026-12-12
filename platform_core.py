@@ -25,6 +25,7 @@ import io
 import json
 import os
 import random
+import threading
 from datetime import date, timedelta
 
 import psycopg
@@ -125,6 +126,9 @@ def daily_history(symbol, prev_close, bars=65):
             'sma20': _sma(closes, 20), 'sma50': _sma(closes, 50)}
 
 
+_SCHEMA = {'ready': False, 'lock': threading.Lock()}
+
+
 # ---- App factory -----------------------------------------------------------------------------
 def create_app(mode):
     assert mode in ('traditional', 'gamified')
@@ -136,7 +140,7 @@ def create_app(mode):
     qs.configure_app(app)
     app.config['STUDY_MODE'] = mode
 
-    state = {'db_ready': False, 'stocks': None}
+    state = {'stocks': None}
 
     def db():
         url = os.environ.get(f'DATABASE_URL_{mode.upper()}', os.environ.get('DATABASE_URL'))
@@ -145,6 +149,25 @@ def create_app(mode):
     # -- schema (same tables as v1, plus add-only columns) --
     def init_db():
         with db() as conn, conn.cursor() as cur:
+            # Several gunicorn workers start at once after a deploy. Without this lock their
+            # CREATE/ALTER TABLE statements can deadlock each other and fail the first page loads.
+            cur.execute('SELECT pg_advisory_xact_lock(724501)')
+            # Once the schema is current, skip all DDL: even "ADD COLUMN IF NOT EXISTS" takes a
+            # table-wide lock and can deadlock with live traffic from another worker.
+            cur.execute('''SELECT COUNT(*) AS n FROM information_schema.columns
+                           WHERE table_schema = current_schema() AND (
+                                 (table_name = 'trades' AND column_name = 'previewed')
+                              OR (table_name = 'users' AND column_name IN ('app_version', 'participant_id', 'finished_at')))''')
+            schema_current = cur.fetchone()['n'] == 4
+            cur.execute("SELECT to_regclass('achievements') IS NOT NULL AS ok")
+            schema_current = schema_current and cur.fetchone()['ok']
+            if schema_current:
+                for sym, name, price, vol in stock_rows_for_db():
+                    cur.execute('''INSERT INTO stock_prices (symbol, company_name, base_price, current_price, volatility)
+                                   VALUES (%s, %s, %s, %s, %s) ON CONFLICT (symbol) DO NOTHING''',
+                                (sym, name, price, price, vol))
+                conn.commit()
+                return
             cur.execute('''CREATE TABLE IF NOT EXISTS users (
                 user_id SERIAL PRIMARY KEY, session_id VARCHAR(255) UNIQUE NOT NULL,
                 platform_type VARCHAR(50) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -193,9 +216,14 @@ def create_app(mode):
 
     @app.before_request
     def _once():
-        if not state['db_ready']:
-            init_db()
-            state['db_ready'] = True
+        # Shared by both conditions in this process, so one app's traffic never runs
+        # alongside the other app's schema setup.
+        if _SCHEMA['ready'] or request.path.startswith('/static/') or request.path == '/health':
+            return
+        with _SCHEMA['lock']:
+            if not _SCHEMA['ready']:
+                init_db()
+                _SCHEMA['ready'] = True
 
     def stocks():
         """symbol -> {name, base, vol}. Read once; the list never changes during a study."""
